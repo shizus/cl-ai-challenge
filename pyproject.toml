@@ -1,0 +1,11 @@
+[project]
+name = "cl-ai-challenge"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12,<4.0.0"
+dependencies = [
+    "langchain>=1.2.12",
+    "langchain-ollama>=1.0.1",
+    "chromadb (>=1.5.5,<2.0.0)",
+]

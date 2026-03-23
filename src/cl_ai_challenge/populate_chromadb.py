@@ -130,49 +130,21 @@ def save_tasks_to_chroma(tasks: list[dict[str, Any]], chroma_path: str, collecti
     return len(ids)
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Fetch completed Todoist tasks from the last year and store them in ChromaDB."
-    )
-    parser.add_argument(
-        "--todoist-token",
-        default=os.getenv("TODOIST_API_TOKEN", ""),
-        help="Todoist API token. Defaults to TODOIST_API_TOKEN env var.",
-    )
-    parser.add_argument(
-        "--chroma-path",
-        default=os.getenv("CHROMA_PATH", "./chroma_db"),
-        help="Path to Chroma persistent directory. Defaults to CHROMA_PATH or ./chroma_db.",
-    )
-    parser.add_argument(
-        "--collection",
-        default=os.getenv("CHROMA_COLLECTION", "todoist_tasks"),
-        help="Chroma collection name. Defaults to CHROMA_COLLECTION or todoist_tasks.",
-    )
-    parser.add_argument(
-        "--page-size",
-        type=int,
-        default=200,
-        help="Todoist pagination size. Defaults to 200.",
-    )
-    return parser.parse_args()
+def run_populate_chromadb():
+    """Fetch completed Todoist tasks from the last year and store them in ChromaDB."""
+    todoist_token = os.getenv("TODOIST_API_TOKEN", "")
+    chroma_path = os.getenv("CHROMA_PATH", "./chroma_db")
+    collection_name = os.getenv("CHROMA_COLLECTION", "todoist_tasks")
+    page_size = 200
 
-
-def main() -> None:
-    args = parse_args()
-
-    if not args.todoist_token:
+    if not todoist_token:
         raise SystemExit(
-            "Missing Todoist token. Set TODOIST_API_TOKEN or pass --todoist-token."
+            "Missing Todoist token. Set TODOIST_API_TOKEN."
         )
 
-    tasks = fetch_completed_tasks_last_year(args.todoist_token, page_size=args.page_size)
-    saved_count = save_tasks_to_chroma(tasks, args.chroma_path, args.collection)
+    tasks = fetch_completed_tasks_last_year(todoist_token, page_size=page_size)
+    saved_count = save_tasks_to_chroma(tasks, chroma_path, collection_name)
 
     print(f"Fetched {len(tasks)} completed tasks from Todoist.")
-    print(f"Saved {saved_count} tasks into Chroma collection '{args.collection}'.")
-    print(f"Chroma path: {args.chroma_path}")
-
-
-if __name__ == "__main__":
-    main()
+    print(f"Saved {saved_count} tasks into Chroma collection '{collection_name}'.")
+    print(f"Chroma path: {chroma_path}")

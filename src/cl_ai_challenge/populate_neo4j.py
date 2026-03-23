@@ -155,7 +155,7 @@ def populate_neo4j(neo4j_handler, tasks, projects, sections, labels):
     print("Neo4j database populated successfully!")
 
 
-def main():
+def run_populate_neo4j():
     """Main function to run the script."""
     if not all([TODOIST_API_KEY, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD]):
         print("Error: Missing one or more required environment variables.")
@@ -168,6 +168,3 @@ def main():
         neo4j_handler = Neo4jHandler(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
         populate_neo4j(neo4j_handler, tasks, projects, sections, labels)
         neo4j_handler.close()
-
-if __name__ == "__main__":
-    main()

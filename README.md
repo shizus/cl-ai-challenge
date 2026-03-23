@@ -65,7 +65,6 @@ The project is organized as follows:
     Create a `.env` file in the root of the project by copying the `.env.example` file. Then, fill in the required values.
 
     ```env
-    TODOIST_API_KEY="your_todoist_api_key"
     TODOIST_API_TOKEN="your_todoist_api_token"
 
     # Neo4j Configuration

@@ -4,7 +4,7 @@ from cl_ai_challenge.populate_neo4j import run_populate_neo4j
 
 @pytest.fixture
 def mock_env(monkeypatch):
-    monkeypatch.setenv("TODOIST_API_KEY", "fake-token")
+    monkeypatch.setenv("TODOIST_API_TOKEN", "fake-token")
     monkeypatch.setenv("NEO4J_URI", "bolt://localhost:7687")
     monkeypatch.setenv("NEO4J_USER", "neo4j")
     monkeypatch.setenv("NEO4J_PASSWORD", "password")

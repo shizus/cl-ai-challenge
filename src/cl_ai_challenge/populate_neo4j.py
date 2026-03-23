@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # --- Environment Variables ---
-TODOIST_API_KEY = os.getenv("TODOIST_API_KEY")
+TODOIST_API_TOKEN = os.getenv("TODOIST_API_TOKEN")
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD")
@@ -20,7 +20,7 @@ class Neo4jHandler:
 
     def _execute_write(self, query, **params):
         with self._driver.session() as session:
-            return session.write_transaction(self._run_query, query, **params)
+            return session.execute_write(self._run_query, query, **params)
 
     @staticmethod
     def _run_query(tx, query, **params):
@@ -73,27 +73,25 @@ class Neo4jHandler:
             t.url = $url
 
         WITH t
-        // Link to Project
         MATCH (p:Project {id: $project_id})
         MERGE (p)-[:CONTAINS_TASK]->(t)
 
-        // Link to Section if it exists
-        FOREACH (sid IN CASE WHEN $section_id IS NOT NULL THEN [$section_id] ELSE [] END |
-            MATCH (s:Section {id: sid})
+        WITH t
+        OPTIONAL MATCH (s:Section {id: $section_id})
+        FOREACH (ignore IN CASE WHEN s IS NOT NULL THEN [1] ELSE [] END |
             MERGE (s)-[:CONTAINS_TASK]->(t)
         )
 
-        // Link to Parent Task if it exists
-        FOREACH (pid IN CASE WHEN $parent_id IS NOT NULL THEN [$parent_id] ELSE [] END |
-            MATCH (parent:Task {id: pid})
+        WITH t
+        OPTIONAL MATCH (parent:Task {id: $parent_id})
+        FOREACH (ignore IN CASE WHEN parent IS NOT NULL THEN [1] ELSE [] END |
             MERGE (parent)-[:HAS_SUBTASK]->(t)
         )
 
-        // Link to Labels
-        FOREACH (label_id IN $label_ids |
-            MATCH (l:Label {id: label_id})
-            MERGE (t)-[:HAS_LABEL]->(l)
-        )
+        WITH t
+        UNWIND $label_ids AS label_name
+        MATCH (l:Label {name: label_name})
+        MERGE (t)-[:HAS_LABEL]->(l)
         """
         self._execute_write(
             query,
@@ -106,13 +104,13 @@ class Neo4jHandler:
             project_id=task.project_id,
             section_id=task.section_id,
             parent_id=task.parent_id,
-            label_ids=task.label_ids
+            label_ids=[l for l in task.labels]
         )
 
 
-def fetch_todoist_data(api_key):
+def fetch_todoist_data(api_token):
     """Fetches all tasks, projects, sections, and labels from Todoist."""
-    api = TodoistAPI(api_key)
+    api = TodoistAPI(api_token)
     try:
         print("Fetching data from Todoist...")
         tasks = api.get_tasks()
@@ -125,9 +123,9 @@ def fetch_todoist_data(api_key):
         print(f"Error fetching Todoist data: {error}")
         return None, None, None, None
 
-def populate_neo4j(neo4j_handler, tasks, projects, sections, labels):
+def populate_neo4j(neo4j_handler, tasks_iterator, projects_iterator, sections_iterator, labels_iterator):
     """Populates the Neo4j database with Todoist data."""
-    if not all((tasks, projects, sections, labels)):
+    if not all((tasks_iterator, projects_iterator, sections_iterator, labels_iterator)):
         print("Aborting population due to missing data.")
         return
 
@@ -135,21 +133,27 @@ def populate_neo4j(neo4j_handler, tasks, projects, sections, labels):
     neo4j_handler.create_constraints()
 
     print("Populating projects...")
-    for project in projects:
-        neo4j_handler.add_project(project)
+    for projects in projects_iterator:
+        for project in projects:
+            neo4j_handler.add_project(project)
 
     print("Populating sections...")
-    for section in sections:
-        neo4j_handler.add_section(section)
+    for sections in sections_iterator:
+        for section in sections:
+            neo4j_handler.add_section(section)
 
     print("Populating labels...")
-    for label in labels:
-        neo4j_handler.add_label(label)
+    for labels in labels_iterator:
+        for label in labels:
+            neo4j_handler.add_label(label)
 
     print("Populating tasks...")
+    # Collect all tasks from the iterator into a single list
+    all_tasks = [task for tasks in tasks_iterator for task in tasks]
+    
     # Sort tasks to ensure parent tasks are created before sub-tasks
-    tasks.sort(key=lambda x: x.parent_id if x.parent_id else "")
-    for task in tasks:
+    all_tasks.sort(key=lambda x: x.parent_id if x.parent_id else "")
+    for task in all_tasks:
         neo4j_handler.add_task(task)
 
     print("Neo4j database populated successfully!")
@@ -157,12 +161,12 @@ def populate_neo4j(neo4j_handler, tasks, projects, sections, labels):
 
 def run_populate_neo4j():
     """Main function to run the script."""
-    if not all([TODOIST_API_KEY, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD]):
+    if not all([TODOIST_API_TOKEN, NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD]):
         print("Error: Missing one or more required environment variables.")
-        print("Please set TODOIST_API_KEY, NEO4J_URI, NEO4J_USER, and NEO4J_PASSWORD.")
+        print("Please set TODOIST_API_TOKEN, NEO4J_URI, NEO4J_USER, and NEO4J_PASSWORD.")
         return
 
-    tasks, projects, sections, labels = fetch_todoist_data(TODOIST_API_KEY)
+    tasks, projects, sections, labels = fetch_todoist_data(TODOIST_API_TOKEN)
 
     if tasks:
         neo4j_handler = Neo4jHandler(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)

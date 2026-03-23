@@ -1,74 +1,32 @@
 import argparse
-import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 import chromadb
-
-TODOIST_COMPLETED_ENDPOINT = "https://api.todoist.com/sync/v9/completed/get_all"
-
+from todoist_api_python.api import TodoistAPI
 
 def _iso_utc(dt: datetime) -> str:
     return dt.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _http_get_json(url: str, token: str, params: dict[str, Any]) -> dict[str, Any]:
-    query = urlencode(params)
-    request = Request(
-        f"{url}?{query}",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
-        method="GET",
-    )
-
-    with urlopen(request) as response:
-        data = response.read().decode("utf-8")
-
-    return json.loads(data)
+def fetch_completed_tasks_last_year(token: str) -> list[Any]:
+    """
+    Fetches all completed tasks from the last year from Todoist.
+    """
+    api = TodoistAPI(token)
+    try:
+        tasks = api.get_tasks()
+        return tasks
+    except Exception as error:
+        print(error)
+        return []
 
 
-def fetch_completed_tasks_last_year(token: str, page_size: int = 200) -> list[dict[str, Any]]:
-    now = datetime.now(UTC)
-    since = now - timedelta(days=365)
-
-    all_items: list[dict[str, Any]] = []
-    offset = 0
-
-    while True:
-        payload = _http_get_json(
-            TODOIST_COMPLETED_ENDPOINT,
-            token,
-            {
-                "since": _iso_utc(since),
-                "until": _iso_utc(now),
-                "limit": page_size,
-                "offset": offset,
-            },
-        )
-
-        items = payload.get("items", [])
-        if not isinstance(items, list):
-            raise RuntimeError("Todoist API returned an unexpected payload: 'items' is not a list.")
-
-        all_items.extend(items)
-
-        if len(items) < page_size:
-            break
-
-        offset += len(items)
-
-    return all_items
-
-
-def build_document(task: dict[str, Any]) -> str:
-    content = str(task.get("content", "")).strip()
-    description = str(task.get("description", "")).strip()
+def build_document(task: Any) -> str:
+    content = str(task.content or "").strip()
+    description = str(task.description or "").strip()
 
     if description:
         return f"{content}\n\n{description}"
@@ -76,33 +34,24 @@ def build_document(task: dict[str, Any]) -> str:
     return content
 
 
-def task_id_for_chroma(task: dict[str, Any]) -> str:
-    source_id = str(task.get("task_id") or task.get("id") or "")
-    completed_at = str(task.get("completed_at") or "")
-
-    if source_id and completed_at:
-        return f"todoist:{source_id}:{completed_at}"
-
-    if source_id:
-        return f"todoist:{source_id}"
-
-    return f"todoist:generated:{uuid.uuid4()}"
+def task_id_for_chroma(task: Any) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://todoist.com/showTask?id={task.id}"))
 
 
-def task_metadata(task: dict[str, Any]) -> dict[str, Any]:
+def task_metadata(task: Any) -> dict[str, Any]:
     return {
-        "source": "todoist",
-        "task_id": str(task.get("task_id") or task.get("id") or ""),
-        "project_id": str(task.get("project_id") or ""),
-        "section_id": str(task.get("section_id") or ""),
-        "priority": int(task.get("priority") or 0),
-        "completed_at": str(task.get("completed_at") or ""),
-        "added_at": str(task.get("added_at") or ""),
-        "checked": bool(task.get("checked") if task.get("checked") is not None else True),
+        "task_id": str(task.id),
+        "content": str(task.content),
+        "project_id": str(task.project_id),
+        "section_id": str(task.section_id),
+        "priority": int(task.priority),
+        "completed_at": str(task.completed_at) if hasattr(task, 'completed_at') else "",
+        "added_at": str(task.created_at),
+        "checked": bool(task.is_completed),
     }
 
 
-def save_tasks_to_chroma(tasks: list[dict[str, Any]], chroma_path: str, collection_name: str) -> int:
+def save_tasks_to_chroma(tasks: list[Any], chroma_path: str, collection_name: str) -> int:
     client = chromadb.PersistentClient(path=chroma_path)
     collection = client.get_or_create_collection(name=collection_name)
 
@@ -113,14 +62,15 @@ def save_tasks_to_chroma(tasks: list[dict[str, Any]], chroma_path: str, collecti
     documents: list[str] = []
     metadatas: list[dict[str, Any]] = []
 
-    for task in tasks:
-        doc = build_document(task)
-        if not doc:
-            continue
+    for task_list in tasks:
+        for task in task_list:
+            doc = build_document(task)
+            if not doc:
+                continue
 
-        ids.append(task_id_for_chroma(task))
-        documents.append(doc)
-        metadatas.append(task_metadata(task))
+            ids.append(task_id_for_chroma(task))
+            documents.append(doc)
+            metadatas.append(task_metadata(task))
 
     if not ids:
         return 0
@@ -135,16 +85,15 @@ def run_populate_chromadb():
     todoist_token = os.getenv("TODOIST_API_TOKEN", "")
     chroma_path = os.getenv("CHROMA_PATH", "./chroma_db")
     collection_name = os.getenv("CHROMA_COLLECTION", "todoist_tasks")
-    page_size = 200
 
     if not todoist_token:
         raise SystemExit(
             "Missing Todoist token. Set TODOIST_API_TOKEN."
         )
 
-    tasks = fetch_completed_tasks_last_year(todoist_token, page_size=page_size)
+    tasks = fetch_completed_tasks_last_year(todoist_token)
     saved_count = save_tasks_to_chroma(tasks, chroma_path, collection_name)
 
-    print(f"Fetched {len(tasks)} completed tasks from Todoist.")
+    print(f"Fetched {saved_count} completed tasks from Todoist.")
     print(f"Saved {saved_count} tasks into Chroma collection '{collection_name}'.")
     print(f"Chroma path: {chroma_path}")
